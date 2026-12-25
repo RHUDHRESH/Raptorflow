@@ -1,0 +1,85 @@
+name: Bruce CI
+
+# Verification for Bruce work branches. Uses no secrets and deploys nothing.
+on:
+  push:
+    branches:
+      - bruce/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bruce-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: postgresql://placeholder:placeholder@placeholder:5432/placeholder
+
+jobs:
+  rust:
+    name: Rust ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: format
+            run: cargo fmt --all -- --check
+          - name: clippy
+            run: cargo clippy --workspace --all-targets
+          - name: unit tests
+            run: cargo test --workspace --lib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.94.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.name != 'format'
+        with:
+          key: ${{ matrix.name }}
+      - run: ${{ matrix.run }}
+
+  web:
+    name: Web ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: format
+            run: pnpm format
+          - name: lint
+            run: pnpm lint
+          - name: typecheck
+            run: pnpm typecheck
+          - name: tests
+            run: pnpm test
+          - name: build
+            run: pnpm build
+          - name: contracts and docs
+            run: pnpm contracts:check && pnpm docs:check
+          - name: structure
+            run: pnpm route-parity:check && pnpm runtime-authority:check && pnpm scaffold:check && pnpm smoke
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.name == 'structure' || matrix.name == 'contracts and docs'
+        with:
+          toolchain: 1.94.0
+          components: rustfmt
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @raptorflow/database generate
+      - run: ${{ matrix.run }}
